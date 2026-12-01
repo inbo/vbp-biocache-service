@@ -5,7 +5,6 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 
 import java.io.IOException;
 import java.security.Principal;
@@ -20,22 +19,29 @@ public class AlaUserProfileDeserializer extends StdDeserializer<AlaUserProfile> 
         super(vc);
     }
 
+    private static String text(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return (value == null || value.isNull()) ? null : value.asText();
+    }
+
     @Override
     public AlaUserProfile deserialize(JsonParser jp, DeserializationContext ctxt) throws IOException {
         JsonNode node = jp.getCodec().readTree(jp);
 
-        final String familyName = node.get("familyName").asText();
-        final String name = node.get("name").asText();
-        final String username = node.get("username").asText();
-        final String givenName = node.get("givenName").asText();
-        final String email = node.get("email").asText();
-        final String userId = node.get("userId").asText();
+        final String familyName = text(node, "familyName");
+        final String name = text(node, "name");
+        final String username = text(node, "username");
+        final String givenName = text(node, "givenName");
+        final String email = text(node, "email");
+        final String userId = text(node, "userId");
         final Set<String> roles = new HashSet<>();
 
-        if (node.get("roles") != null) {
-            Iterator<JsonNode> iterator = ((ArrayNode) node.get("roles")).iterator();
-            while (iterator.hasNext()) {
-                roles.add(iterator.next().textValue());
+        JsonNode rolesNode = node.get("roles");
+        if (rolesNode != null && rolesNode.isArray()) {
+            for (JsonNode role : rolesNode) {
+                if (role.isTextual()) {
+                    roles.add(role.textValue());
+                }
             }
         }
 
