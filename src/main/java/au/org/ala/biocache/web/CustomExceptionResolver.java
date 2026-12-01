@@ -16,11 +16,14 @@ package au.org.ala.biocache.web;
 
 import au.org.ala.biocache.util.QidMissingException;
 import org.apache.solr.common.SolrException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.handler.SimpleMappingExceptionResolver;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
 
 /**
  * Biocache-service Customised exception resolver.
@@ -30,12 +33,26 @@ import javax.servlet.http.HttpServletResponse;
  * @author "xuanyu huang <hua091@csiro.au>"
  */
 public class CustomExceptionResolver extends SimpleMappingExceptionResolver {
+
+    private static final Logger log = LoggerFactory.getLogger(CustomExceptionResolver.class);
+
     /**
      * Customised exception resolver by using our own version of determineStatusCode.
      */
     @Override
     protected ModelAndView doResolveException(
             HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
+
+        // The client went away (timeout, cancelled request, ...). Nothing can be sent back anymore, and
+        // rendering the error JSP on a response whose output stream is already in use only produces
+        // "getOutputStream() has already been called" errors. Log a single warning and stop here.
+        if (isClientAbort(ex)) {
+            String query = request.getQueryString();
+            log.warn("Client aborted request {} {}{}: {}", request.getMethod(), request.getRequestURI(),
+                    query != null ? "?" + query : "", rootMessage(ex));
+            // empty ModelAndView = handled, no view is rendered
+            return new ModelAndView();
+        }
 
         // Expose ModelAndView for chosen error view.
         String viewName = determineViewName(ex, request);
@@ -51,6 +68,37 @@ public class CustomExceptionResolver extends SimpleMappingExceptionResolver {
         else {
             return null;
         }
+    }
+
+    /**
+     * Whether the exception (or one of its causes) indicates that the client closed the connection
+     * before the response was fully written.
+     */
+    static boolean isClientAbort(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            // org.apache.catalina.connector.ClientAbortException, matched by name to avoid a compile dependency on Tomcat
+            if ("ClientAbortException".equals(t.getClass().getSimpleName())) {
+                return true;
+            }
+            if (t instanceof IOException && t.getMessage() != null) {
+                String msg = t.getMessage().toLowerCase();
+                if (msg.contains("broken pipe") || msg.contains("connection reset by peer")) {
+                    return true;
+                }
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    private static String rootMessage(Throwable ex) {
+        Throwable root = ex;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        return root.getClass().getSimpleName() + ": " + root.getMessage();
     }
 
     /**
