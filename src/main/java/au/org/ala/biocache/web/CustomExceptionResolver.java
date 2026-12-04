@@ -74,7 +74,7 @@ public class CustomExceptionResolver extends SimpleMappingExceptionResolver {
      * Whether the exception (or one of its causes) indicates that the client closed the connection
      * before the response was fully written.
      */
-    static boolean isClientAbort(Throwable ex) {
+    public static boolean isClientAbort(Throwable ex) {
         for (Throwable t = ex; t != null; t = t.getCause()) {
             // org.apache.catalina.connector.ClientAbortException, matched by name to avoid a compile dependency on Tomcat
             if ("ClientAbortException".equals(t.getClass().getSimpleName())) {

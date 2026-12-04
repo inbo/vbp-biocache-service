@@ -5,6 +5,7 @@ import au.org.ala.biocache.dto.SpatialSearchRequestDTO;
 import au.org.ala.biocache.dto.SpatialSearchRequestParams;
 import au.org.ala.biocache.dto.TaxaCountDTO;
 import au.org.ala.biocache.util.SearchUtils;
+import au.org.ala.biocache.web.CustomExceptionResolver;
 import com.fasterxml.jackson.core.JsonEncoding;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -34,6 +35,8 @@ public class StreamTaxaCount implements ProcessInterface {
     Pattern pattern = java.util.regex.Pattern.compile("\\|");
     JsonGenerator jsonGenerator;
     int recordCount = 0;
+    // set once the client has closed the connection; all further output is skipped
+    boolean clientAborted = false;
 
 
     public StreamTaxaCount(SearchDAOImpl searchDAO, SearchUtils searchUtils, SpatialSearchRequestDTO request, Boolean includeRank, OutputStream outputStream) {
@@ -50,6 +53,10 @@ public class StreamTaxaCount implements ProcessInterface {
     }
 
     public boolean process(Tuple tuple) {
+        if (clientAborted) {
+            // nobody is listening anymore, skip the remaining tuples
+            return false;
+        }
         if (request.getStart() == null || recordCount >= request.getStart()) {
 
             String name = null;
@@ -112,7 +119,12 @@ public class StreamTaxaCount implements ProcessInterface {
                     }
                 }
             } catch (Exception e) {
-                logger.error(e);
+                if (CustomExceptionResolver.isClientAbort(e)) {
+                    clientAborted = true;
+                    logger.warn("Client aborted taxa count stream after " + recordCount + " records: " + e.getMessage());
+                    return false;
+                }
+                logger.error("failed to write taxa count", e);
             }
         }
 
@@ -121,11 +133,18 @@ public class StreamTaxaCount implements ProcessInterface {
     }
 
     public boolean flush() {
+        if (clientAborted) {
+            return true;
+        }
         try {
             jsonGenerator.writeEndArray();
             jsonGenerator.flush();
         } catch (Exception e) {
-            logger.error("cannot finish writing JSON", e);
+            if (CustomExceptionResolver.isClientAbort(e)) {
+                logger.warn("Client aborted taxa count stream while finishing JSON: " + e.getMessage());
+            } else {
+                logger.error("cannot finish writing JSON", e);
+            }
         }
 
         return true;
