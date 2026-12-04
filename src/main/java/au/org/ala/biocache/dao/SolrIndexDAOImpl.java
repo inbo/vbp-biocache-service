@@ -1173,10 +1173,14 @@ public class SolrIndexDAOImpl implements IndexDAO {
             // do facets
             if (procFacet != null && query.getFacetFields() != null) {
                 // process one at a time
+                // the facet() expression over-fetches buckets (see buildFacetExpr), only pass on the requested ones
+                int maxBuckets = endemicFacetSuperset == null ? facetBucketLimit(query) : -1;
                 for (String facetField : query.getFacetFields()) {
                     try (TupleStream solrStream = createTupleStream(query, endemicFacetSuperset, facetField);) {
                         Tuple tuple;
-                        while (!(tuple = solrStream.read()).EOF) {
+                        int bucketCount = 0;
+                        while (!(tuple = solrStream.read()).EOF && (maxBuckets < 0 || bucketCount < maxBuckets)) {
+                            bucketCount++;
                             procFacet.process(tuple);
                         }
                     }
@@ -1269,6 +1273,24 @@ public class SolrIndexDAOImpl implements IndexDAO {
         return solrParams;
     }
 
+    /**
+     * Extra buckets requested by a limited facet() expression, the same as the default overfetch of
+     * Solr's facet() rows/offset parameters.
+     */
+    static final int FACET_OVERFETCH = 250;
+
+    /**
+     * @return the number of facet buckets needed for the query: facet.limit + facet.offset, or -1 for all
+     */
+    static int facetBucketLimit(SolrQuery query) {
+        int limit = query.getFacetLimit();
+        if (limit < 0) {
+            return -1;
+        }
+        String offset = query.get("facet.offset");
+        return offset != null ? limit + Integer.parseInt(offset) : limit;
+    }
+
     private ModifiableSolrParams buildFacetExpr(SolrQuery query, String facetName) {
         StringBuilder cexpr = new StringBuilder();
         cexpr.append("facet(").append(solrCollection).append(", q=\"").append(escapeDoubleQuote(fieldMappingUtil.translateQueryFields(query.getQuery()))).append("\"");
@@ -1293,12 +1315,16 @@ public class SolrIndexDAOImpl implements IndexDAO {
             cexpr.append(", bucketSorts=\"count(*) desc\", count(*)");
         }
 
-        int limit = query.getFacetLimit() >= 0 ? query.getFacetLimit() : -1;
-        if (query.get("facet.offset") != null && limit != -1) {
-            //cexpr.append(", offset=").append(query.get("facet.offset"));
-            cexpr.append(", bucketSizeLimit=").append(limit + Integer.parseInt(query.get("facet.offset")));
+        int bucketLimit = facetBucketLimit(query);
+        if (bucketLimit == -1) {
+            cexpr.append(", bucketSizeLimit=-1");
         } else {
-            cexpr.append(", bucketSizeLimit=").append(limit);
+            // With a limit every shard only returns its own top buckets: buckets that are not in the top of
+            // every shard get too low counts, or are missing, so paging returns wrong counts and skips or
+            // repeats values. Over-fetching gives the right buckets and refinement asks the shards for the
+            // missing counts. streamingQuery() drops the over-fetched buckets again.
+            cexpr.append(", bucketSizeLimit=").append(bucketLimit + FACET_OVERFETCH);
+            cexpr.append(", refine=\"true\"");
         }
 
         cexpr.append(")");
