@@ -245,9 +245,21 @@ public class ExploreController {
         List<SpeciesListDTO> speciesListsRet = new ArrayList<>();
         try {
             List<SpeciesListSearchDTO.SpeciesListDTO> speciesLists = listsService.getLists();
+            if (speciesLists.isEmpty()) {
+                return speciesListsRet;
+            }
+
+            // Count the records and species of all lists in one query, instead of two queries per list.
+            // Same filters as getSpeciesListCount(), without the filter on the list itself.
+            SpatialSearchRequestDTO requestParams = SpatialSearchRequestDTO.create(params);
+            addFacetFilterToQuery(requestParams, OccurrenceIndex.SPECIESLIST, "ALL_SPECIES");
+            requestParams.setPageSize(0);
+            requestParams.setFacet(false);
+            Map<String, long[]> countsPerList = searchDao.countsAndUniqueValuesPerFacetValue(
+                    requestParams, OccurrenceIndex.SPECIESLIST, OccurrenceIndex.TAXON_NAME);
 
             for (SpeciesListSearchDTO.SpeciesListDTO speciesList : speciesLists) {
-                Integer[] counts = getSpeciesListCount(params, speciesList.dataResourceUid);
+                long[] counts = countsPerList.getOrDefault(speciesList.dataResourceUid, new long[]{0, 0});
                 SpeciesListDTO sdto = new SpeciesListDTO();
                 sdto.setDrUid(speciesList.dataResourceUid);
                 sdto.setName(speciesList.listName);

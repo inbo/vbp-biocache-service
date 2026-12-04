@@ -328,6 +328,18 @@ public interface SearchDAO {
     long estimateUniqueValues(SpatialSearchRequestDTO requestParams, String facet) throws Exception;
 
     /**
+     * For every value of a facet: the number of records and the estimated number of unique values of
+     * another field, in one query.
+     *
+     * @param requestParams the query
+     * @param facet         the field to count per value, e.g. speciesListUid
+     * @param uniqueField   the field to estimate the unique values of per facet value, e.g. scientificName
+     * @return facet value -> {record count, estimated unique values of uniqueField}
+     * @throws Exception
+     */
+    Map<String, long[]> countsAndUniqueValuesPerFacetValue(SpatialSearchRequestDTO requestParams, String facet, String uniqueField) throws Exception;
+
+    /**
      * list facets available to the search query
      *
      * @param searchParams

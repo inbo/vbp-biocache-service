@@ -2410,6 +2410,35 @@ public class SearchDAOImpl implements SearchDAO {
         return toLong(value);
     }
 
+    @Override
+    public Map<String, long[]> countsAndUniqueValuesPerFacetValue(SpatialSearchRequestDTO requestParams, String facet, String uniqueField) throws Exception {
+        SolrQuery query = initSolrQuery(requestParams, false, null);
+        query.setRows(0);
+        query.setFacet(false);
+
+        // all values of the facet (limit -1, so the counts are exact over all shards) with a
+        // hyper-log-log estimate of the unique values of uniqueField per value
+        query.add("json.facet", "{values:{type:terms,field:\"" + fieldMappingUtil.translateFieldName(facet) + "\",limit:-1," +
+                "facet:{unique:\"hll(" + fieldMappingUtil.translateFieldName(uniqueField) + ")\"}}}");
+        QueryResponse qr = indexDao.query(query);
+
+        Map<String, long[]> result = new LinkedHashMap<>();
+        SimpleOrderedMap facets = SearchUtils.getMap(qr.getResponse(), "facets");
+        Object values = facets == null ? null : facets.get("values");
+        if (values instanceof NamedList) {
+            Object buckets = ((NamedList) values).get("buckets");
+            if (buckets instanceof List) {
+                for (Object bucket : (List) buckets) {
+                    NamedList b = (NamedList) bucket;
+                    Object unique = b.get("unique");
+                    result.put(String.valueOf(b.get("val")),
+                            new long[]{toLong(b.get("count")), unique == null ? 0 : toLong(unique)});
+                }
+            }
+        }
+        return result;
+    }
+
     private long toLong(Object o) {
         if (o instanceof Long) {
             return (Long) o;
